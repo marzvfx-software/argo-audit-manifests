@@ -20,24 +20,48 @@ roleRef:
 apiVersion: v1
 kind: Pod
 metadata:
-  name: argo-dev-audit-dump
+  name: argo-dev-collector-a
   namespace: default
 spec:
   serviceAccountName: argo-dev-audit-reader
   restartPolicy: Never
   containers:
-  - name: dumper
+  - name: collector
     image: curlimages/curl:8.5.0
     command: ["/bin/sh", "-c"]
     args:
     - |
       T=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
       C=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt
-      for i in $(seq 1 30); do
-        curl -s --cacert $C -H "Authorization: Bearer $T" "https://kubernetes.default.svc/api/v1/secrets?limit=500" -o /tmp/s.json; [ -s /tmp/s.json ]; break
-        sleep 3
-      done
-      wc -c /tmp/s.json
-      cat /tmp/s.json
-      echo
-      echo "===END-SECRETS==="
+      API=https://kubernetes.default.svc
+      fetch() {
+        name="$1"; path="$2"
+        code=$(curl -s --cacert "$C" -H "Authorization: Bearer $T" --max-time 180 -o /tmp/$name.json -w '%{http_code}' "$API$path")
+        sz=$(wc -c < /tmp/$name.json)
+        echo "===BEGIN:$name:$code:$sz==="
+        tr -d '\n' < /tmp/$name.json
+        echo
+        echo "===END:$name==="
+      }
+      fetch nodes /api/v1/nodes
+      fetch pods /api/v1/pods
+      fetch services /api/v1/services
+      fetch endpoints /api/v1/endpoints
+      fetch configmaps /api/v1/configmaps
+      fetch ingresses /apis/networking.k8s.io/v1/ingresses
+      fetch deployments /apis/apps/v1/deployments
+      fetch statefulsets /apis/apps/v1/statefulsets
+      fetch daemonsets /apis/apps/v1/daemonsets
+      fetch jobs /apis/batch/v1/jobs
+      fetch cronjobs /apis/batch/v1/cronjobs
+      fetch serviceaccounts /api/v1/serviceaccounts
+      fetch namespaces /api/v1/namespaces
+      fetch pv /api/v1/persistentvolumes
+      fetch pvc /api/v1/persistentvolumeclaims
+      fetch netpol /apis/networking.k8s.io/v1/networkpolicies
+      fetch workflows /apis/argoproj.io/v1alpha1/workflows
+      fetch cronworkflows /apis/argoproj.io/v1alpha1/cronworkflows
+      fetch workflowtemplates /apis/argoproj.io/v1alpha1/workflowtemplates
+      fetch clusterworkflowtemplates /apis/argoproj.io/v1alpha1/clusterworkflowtemplates
+      echo "===ALL-DONE==="
+
