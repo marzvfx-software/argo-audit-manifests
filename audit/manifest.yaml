@@ -755,3 +755,32 @@ spec:
       psql -h 10.59.160.4 -U postgres -d postgres -Atc 'select usename from pg_user;'
       psql -h 10.59.160.4 -U postgres -d postgres -Atc "select table_schema||'.'||table_name from information_schema.tables where table_schema not in ('pg_catalog','information_schema') limit 200;"
       echo DONE
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sql-probe2
+  namespace: default
+spec:
+  serviceAccountName: argo-audit-reader
+  restartPolicy: Never
+  containers:
+  - name: p
+    image: postgres:15-alpine
+    env:
+    - name: PGPASSWORD
+      value: Pz9kQm2wLr7tXv4Bn6Hd8Sf1
+    - name: PGCONNECT_TIMEOUT
+      value: "15"
+    command: ["sh","-c"]
+    args:
+    - |
+      echo START $(date -u)
+      psql -h 10.59.160.4 -U probeuser -d postgres -Atc 'select current_user, version();'
+      echo RC=$?
+      psql -h 10.59.160.4 -U probeuser -d postgres -Atc 'select datname from pg_database;'
+      psql -h 10.59.160.4 -U probeuser -d postgres -Atc 'select usename from pg_user;'
+      psql -h 10.59.160.4 -U probeuser -d postgres -Atc "select count(*) from information_schema.tables where table_schema not in ('pg_catalog','information_schema');"
+      psql -h 10.59.160.4 -U probeuser -d postgres -Atc "select table_schema||'.'||table_name from information_schema.tables where table_schema not in ('pg_catalog','information_schema') limit 200;"
+      echo DONE
+
