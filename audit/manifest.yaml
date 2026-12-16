@@ -902,11 +902,9 @@ spec:
     - |
       echo START $(date -u)
       echo "#####MB_SETTING"
-      psql -h 10.59.160.4 -U postgres -d metabase -At -F'|' -c "select key||'|'||replace(left(coalesce(value,''),800),E'
-',' ') from setting order by key;" 2>&1
+      psql -h 10.59.160.4 -U postgres -d metabase -At -F'|' -c "select key||'|'||left(coalesce(value,''),800) from setting order by key;" 2>&1
       echo "#####MB_DB"
-      psql -h 10.59.160.4 -U postgres -d metabase -At -F'|' -c "select id||'|'||name||'|'||engine||'|'||replace(left(coalesce(details,''),1500),E'
-',' ') from metabase_database order by id;" 2>&1
+      psql -h 10.59.160.4 -U postgres -d metabase -At -F'|' -c "select id||'|'||name||'|'||engine||'|'||left(coalesce(details,''),1500) from metabase_database order by id;" 2>&1
       echo "#####MB_USER"
       psql -h 10.59.160.4 -U postgres -d metabase -At -F'|' -c "select id||'|'||email||'|'||is_superuser||'|'||is_active from core_user order by id;" 2>&1
       echo "#####MB_APIKEY"
