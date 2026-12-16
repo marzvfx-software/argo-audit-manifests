@@ -844,4 +844,40 @@ spec:
       echo ROLECHECK
       psql -h 10.59.160.4 -U postgres -d postgres -Atc "select pg_has_role('postgres','cloudsqlsuperuser','member'), pg_has_role('probeuser_su','cloudsqlsuperuser','member');" 2>&1
       echo DONE
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sql-probe5
+  namespace: default
+spec:
+  serviceAccountName: argo-audit-reader
+  restartPolicy: Never
+  containers:
+  - name: p
+    image: postgres:15-alpine
+    env:
+    - name: PGPASSWORD
+      value: Qv7xK2mN9pRt4wZs6bHd3Fj1
+    - name: PGCONNECT_TIMEOUT
+      value: "15"
+    command: ["sh","-c"]
+    args:
+    - |
+      echo START $(date -u)
+      for db in metabase rundeck argoworkflows lipdub_data airbyte_internal; do
+        echo "#####COUNTS $db"
+        psql -h 10.59.160.4 -U postgres -d "$db" -At -F'|' -c "select relname||'|'||n_live_tup from pg_stat_user_tables order by n_live_tup desc limit 60;" 2>&1
+      done
+      echo "#####COLS metabase"
+      psql -h 10.59.160.4 -U postgres -d metabase -At -F'|' -c "select table_name||'.'||column_name from information_schema.columns where table_schema='public' and table_name in ('core_user','setting','metabase_database','api_key','core_session') order by table_name, ordinal_position;" 2>&1
+      echo "#####COLS rundeck"
+      psql -h 10.59.160.4 -U postgres -d rundeck -At -F'|' -c "select table_name||'.'||column_name from information_schema.columns where table_schema='public' and table_name in ('auth_token','rduser','project','storage','plugin_meta','workflow','execution','scheduled_execution') order by table_name, ordinal_position;" 2>&1
+      echo "#####COLS airbyte_internal"
+      psql -h 10.59.160.4 -U postgres -d airbyte_internal -At -F'|' -c "select table_name||'.'||column_name from information_schema.columns where table_schema='public' and table_name in ('actor','connection','secrets','secret_storage','workspace','user','organization_payment_config','workspace_service_account','connector_builder_project','permission') order by table_name, ordinal_position;" 2>&1
+      echo "#####COLS lipdub_data"
+      psql -h 10.59.160.4 -U postgres -d lipdub_data -At -F'|' -c "select table_name||'.'||column_name from information_schema.columns where table_schema='public' and table_name in ('workflow_events','videos','renders','trainings','audio_content_reports','datasamples') order by table_name, ordinal_position;" 2>&1
+      echo "#####COLS argoworkflows"
+      psql -h 10.59.160.4 -U postgres -d argoworkflows -At -F'|' -c "select table_name||'.'||column_name from information_schema.columns where table_schema='public' order by table_name, ordinal_position;" 2>&1
+      echo DONE
 
