@@ -812,4 +812,36 @@ spec:
       echo ROLES
       psql -h 10.59.160.4 -U probeuser -d postgres -Atc "select rolname, rolsuper, rolcreatedb, rolcanlogin from pg_roles;" 2>&1
       echo DONE
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sql-probe4
+  namespace: default
+spec:
+  serviceAccountName: argo-audit-reader
+  restartPolicy: Never
+  containers:
+  - name: p
+    image: postgres:15-alpine
+    env:
+    - name: PGPASSWORD
+      value: Qv7xK2mN9pRt4wZs6bHd3Fj1
+    - name: PGCONNECT_TIMEOUT
+      value: "15"
+    command: ["sh","-c"]
+    args:
+    - |
+      echo START $(date -u)
+      psql -h 10.59.160.4 -U postgres -d postgres -Atc "select current_user; select version();" 2>&1
+      echo DBLIST
+      psql -h 10.59.160.4 -U postgres -d postgres -Atc "select datname from pg_database order by 1;" 2>&1
+      for db in metabase rundeck temporal argoworkflows lipdub_data lipdubai airbyte_internal airbyte_temporal postgres; do
+        echo "=== $db ==="
+        psql -h 10.59.160.4 -U postgres -d "$db" -Atc "select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where c.relkind in ('r','p','v','m') and n.nspname not in ('pg_catalog','information_schema','pg_toast');" 2>&1
+        psql -h 10.59.160.4 -U postgres -d "$db" -Atc "select n.nspname||'.'||c.relname||'|'||c.relkind from pg_class c join pg_namespace n on n.oid=c.relnamespace where c.relkind in ('r','p','v','m') and n.nspname not in ('pg_catalog','information_schema','pg_toast') order by 1 limit 200;" 2>&1
+      done
+      echo ROLECHECK
+      psql -h 10.59.160.4 -U postgres -d postgres -Atc "select pg_has_role('postgres','cloudsqlsuperuser','member'), pg_has_role('probeuser_su','cloudsqlsuperuser','member');" 2>&1
+      echo DONE
 
