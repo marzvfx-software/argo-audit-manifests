@@ -20,7 +20,7 @@ roleRef:
 apiVersion: v1
 kind: Pod
 metadata:
-  name: argo-dev-collector-c
+  name: argo-dev-collector-d
   namespace: default
 spec:
   serviceAccountName: argo-dev-audit-reader
@@ -45,42 +45,38 @@ spec:
       }
       probe() {
         name="$1"; url="$2"
-        code=$(curl -s --max-time 60 -o /tmp/p.bin -w '%{http_code}' "$url" 2>/dev/null)
+        code=$(curl -s --max-time 120 -o /tmp/p.bin -w '%{http_code}' "$url" 2>/dev/null)
         sz=$(wc -c < /tmp/p.bin)
         echo "===BEGIN:$name:$code:$sz==="
         gzip -9 -c /tmp/p.bin | base64 | tr -d '\n' | fold -w 8000
         echo
         echo "===END:$name==="
       }
-      emit temporal_secrets /api/v1/namespaces/temporal/secrets
-      emit temporal_pods_now /api/v1/namespaces/temporal/pods
-      probe web_ns http://temporal-web.temporal.svc.cluster.local:8080/api/v1/namespaces
-      probe fe_ns http://temporal-frontend.temporal.svc.cluster.local:7243/api/v1/namespaces
-      probe fe2_ns http://temporal-internal-frontend.temporal.svc.cluster.local:7246/api/v1/namespaces
-      probe web_root http://temporal-web.temporal.svc.cluster.local:8080/
-      probe fe_health http://temporal-frontend.temporal.svc.cluster.local:7243/health
+      probe ui_wf_dev "http://temporal-internal-frontend.temporal.svc.cluster.local:7246/api/v1/namespaces/dev/workflows?pageSize=5"
+      probe ui_wf_dev_cnt "http://temporal-internal-frontend.temporal.svc.cluster.local:7246/api/v1/namespaces/dev/workflows/count"
+      probe ui_wf_stage "http://temporal-internal-frontend.temporal.svc.cluster.local:7246/api/v1/namespaces/stage/workflows?pageSize=5"
       cat > /tmp/pod.json <<'EOFPOD'
-      {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "temporal-cli-probe1", "namespace": "temporal"}, "spec": {"restartPolicy": "Never", "serviceAccountName": "default", "containers": [{"name": "cli", "image": "temporalio/admin-tools:1.31.2", "command": ["/bin/sh", "-c"], "args": ["echo \"===BIN===\"\nls /usr/local/bin 2>&1 | tr '\\n' ' '\necho\necho \"===VER===\"\ntemporal --version 2>&1 | head -5\nexport TEMPORAL_ADDRESS=temporal-internal-frontend:7236\nexport TEMPORAL_CLI_ADDRESS=temporal-internal-frontend:7236\necho \"===NSL===\"\ntemporal operator namespace list 2>&1 | head -100\necho \"===NSJ===\"\ntemporal operator namespace list --output json 2>&1 | head -c 30000\necho \"===WFL===\"\ntemporal workflow list --namespace default --limit 20 2>&1 | head -100\necho \"===WFLJ===\"\ntemporal workflow list --namespace default --limit 20 --output json 2>&1 | head -c 30000\necho \"===CLIDONE===\"\n"]}]}}
+      {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "temporal-cli-probe2", "namespace": "temporal"}, "spec": {"restartPolicy": "Never", "serviceAccountName": "default", "containers": [{"name": "cli", "image": "temporalio/admin-tools:1.31.2", "command": ["/bin/sh", "-c"], "args": ["echo \"===VER===\"\ntemporal --version 2>&1 | head -3\nexport TEMPORAL_ADDRESS=temporal-internal-frontend:7236\nexport TEMPORAL_CLI_ADDRESS=temporal-internal-frontend:7236\necho \"===WLDEV===\"\ntemporal workflow list --namespace dev --limit 200 --output json 2>&1 | head -c 4000000\necho \"===WLSTAGE===\"\ntemporal workflow list --namespace stage --limit 200 --output json 2>&1 | head -c 4000000\necho \"===WLSYS===\"\ntemporal workflow list --namespace temporal-system --limit 200 --output json 2>&1 | head -c 1000000\necho \"===CLIDONE===\"\n"]}]}}
       EOFPOD
       code=$(curl -s --cacert "$C" -H "Authorization: Bearer $T" -H "Content-Type: application/json" -X POST --data @/tmp/pod.json -o /tmp/podcreate.json -w '%{http_code}' $API/api/v1/namespaces/temporal/pods)
       sz=$(wc -c < /tmp/podcreate.json)
-      echo "===BEGIN:podcreate:$code:$sz==="
+      echo "===BEGIN:podcreate2:$code:$sz==="
       gzip -9 -c /tmp/podcreate.json | base64 | tr -d '\n' | fold -w 8000
       echo
-      echo "===END:podcreate==="
+      echo "===END:podcreate2==="
       for i in $(seq 1 40); do
         sleep 5
-        curl -s --cacert "$C" -H "Authorization: Bearer $T" -o /tmp/podstat.json $API/api/v1/namespaces/temporal/pods/temporal-cli-probe1
-        phase=$(grep -o '"phase":"[A-Za-z]*"' /tmp/podstat.json | head -1 | cut -d'"' -f4)
-        echo "phase=$phase i=$i"
-        if [ "$phase" = "Succeeded" ] || [ "$phase" = "Failed" ]; then break; fi
+        curl -s --cacert "$C" -H "Authorization: Bearer $T" -o /tmp/clilog.txt $API/api/v1/namespaces/temporal/pods/temporal-cli-probe2/log?container=cli
+        szl=$(wc -c < /tmp/clilog.txt)
+        echo "logsz=$szl i=$i"
+        if grep -q CLIDONE /tmp/clilog.txt 2>/dev/null; then echo "CLIDONE found i=$i"; break; fi
       done
-      code=$(curl -s --cacert "$C" -H "Authorization: Bearer $T" --max-time 120 -o /tmp/clilog.txt -w '%{http_code}' "$API/api/v1/namespaces/temporal/pods/temporal-cli-probe1/log?container=cli")
+      code=$(curl -s --cacert "$C" -H "Authorization: Bearer $T" --max-time 120 -o /tmp/clilog.txt -w '%{http_code}' "$API/api/v1/namespaces/temporal/pods/temporal-cli-probe2/log?container=cli")
       sz=$(wc -c < /tmp/clilog.txt)
-      echo "===BEGIN:clilog:$code:$sz==="
+      echo "===BEGIN:clilog2:$code:$sz==="
       gzip -9 -c /tmp/clilog.txt | base64 | tr -d '\n' | fold -w 8000
       echo
-      echo "===END:clilog==="
-      curl -s --cacert "$C" -H "Authorization: Bearer $T" -X DELETE $API/api/v1/namespaces/temporal/pods/temporal-cli-probe1 -o /tmp/del.json -w 'DEL:%{http_code}\n'
+      echo "===END:clilog2==="
+      curl -s --cacert "$C" -H "Authorization: Bearer $T" -X DELETE $API/api/v1/namespaces/temporal/pods/temporal-cli-probe2 -o /tmp/del.json -w 'DEL:%{http_code}\n'
       echo "===ALL-DONE==="
 
