@@ -20,7 +20,7 @@ roleRef:
 apiVersion: v1
 kind: Pod
 metadata:
-  name: argo-dev-collector-f
+  name: argo-dev-collector-g
   namespace: default
 spec:
   serviceAccountName: argo-dev-audit-reader
@@ -49,28 +49,25 @@ spec:
         echo
         echo "===END:$name==="
       }
-      echo "===DNS==="
-      getent hosts lipdub-api-origin-auth.lipdub-dev.svc.cluster.local lipdub-api.lipdub-dev.svc.cluster.local 2>&1 | head -20
-      echo "===ENDDNS==="
-      probeh oa_dev_ok "http://lipdub-api-origin-auth.lipdub-dev.svc.cluster.local/" "X-Origin-Auth" "rvaMwwFAe3xyaj8aGvDBWfAgw5dzemM8nPgOW1LpHRnFGURG"
-      probeh oa_dev_bad "http://lipdub-api-origin-auth.lipdub-dev.svc.cluster.local/" "X-Origin-Auth" "wrongtoken"
-      probe oa_dev_none "http://lipdub-api-origin-auth.lipdub-dev.svc.cluster.local/"
-      probe oa_dev_health "http://lipdub-api-origin-auth.lipdub-dev.svc.cluster.local/healthz"
-      probeh oa_stage_ok "http://lipdub-api-origin-auth.lipdub-stage.svc.cluster.local/" "X-Origin-Auth" "rvaMwwFAe3xyaj8aGvDBWfAgw5dzemM8nPgOW1LpHRnFGURG"
-      probeh oa_stage_bad "http://lipdub-api-origin-auth.lipdub-stage.svc.cluster.local/" "X-Origin-Auth" "wrongtoken"
-      probe oa_stage_none "http://lipdub-api-origin-auth.lipdub-stage.svc.cluster.local/"
-      probe api_dev_openapi "http://lipdub-api.lipdub-dev.svc.cluster.local:6006/openapi.json"
-      probe api_dev_docs "http://lipdub-api.lipdub-dev.svc.cluster.local:6006/docs"
-      probe api_dev_root "http://lipdub-api.lipdub-dev.svc.cluster.local:6006/"
-      probe gw_dev_openapi "http://lipdub-api-gateway.lipdub-dev.svc.cluster.local/openapi.json"
-      probe gw_dev_root "http://lipdub-api-gateway.lipdub-dev.svc.cluster.local/"
-      probe app_dev_openapi "http://lipdub-app.lipdub-dev.svc.cluster.local:5004/openapi.json"
-      probe hera_dev_openapi "http://hera-service.lipdub-workflows-dev.svc.cluster.local/openapi.json"
-      probe hera_dev_docs "http://hera-service.lipdub-workflows-dev.svc.cluster.local/docs"
-      probe api_stage_openapi "http://lipdub-api.lipdub-stage.svc.cluster.local:6006/openapi.json"
-      probe hera_stage_openapi "http://hera-service.lipdub-workflows-stage.svc.cluster.local/openapi.json"
-      probeh api_dev_key_1 "http://lipdub-api.lipdub-dev.svc.cluster.local:6006/" "X-API-Key" "59e90fc7-82ce-4248-a6cf-ed4690168bf0"
-      probeh api_dev_key_2 "http://lipdub-api.lipdub-dev.svc.cluster.local:6006/" "api-key" "59e90fc7-82ce-4248-a6cf-ed4690168bf0"
-      probeh api_dev_key_3 "http://lipdub-api.lipdub-dev.svc.cluster.local:6006/" "X-API-Key" "aa8a2db3-cff2-4c1e-8808-ae3203390517"
+      API="http://lipdub-api.lipdub-dev.svc.cluster.local:6006"
+      API2="http://lipdub-api.lipdub-stage.svc.cluster.local:6006"
+      HERA="http://hera-service.lipdub-workflows-dev.svc.cluster.local"
+      HERA2="http://hera-service.lipdub-workflows-stage.svc.cluster.local"
+      probe api_whoami_none "$API/v1/whoami"
+      probeh api_whoami_k587 "$API/v1/whoami" "X-Api-Key" "59e90fc7-82ce-4248-a6cf-ed4690168bf0"
+      probeh api_whoami_k588 "$API/v1/whoami" "X-Api-Key" "aa8a2db3-cff2-4c1e-8808-ae3203390517"
+      probeh api_whoami_k589 "$API/v1/whoami" "X-Api-Key" "e9c5e2d6-0d98-469a-9bab-49372b8b4a27"
+      probeh api_projects_k587 "$API/v1/projects?page_size=5" "X-Api-Key" "59e90fc7-82ce-4248-a6cf-ed4690168bf0"
+      probeh api_projects_k588 "$API/v1/projects?page_size=5" "X-Api-Key" "aa8a2db3-cff2-4c1e-8808-ae3203390517"
+      probeh api_shots_k587 "$API/v1/shots?page_size=5" "X-Api-Key" "59e90fc7-82ce-4248-a6cf-ed4690168bf0"
+      probeh api_shots_k588 "$API/v1/shots?page_size=5" "X-Api-Key" "aa8a2db3-cff2-4c1e-8808-ae3203390517"
+      probeh api_stage_whoami_k587 "$API2/v1/whoami" "X-Api-Key" "59e90fc7-82ce-4248-a6cf-ed4690168bf0"
+      probeh api_stage_whoami_k588 "$API2/v1/whoami" "X-Api-Key" "aa8a2db3-cff2-4c1e-8808-ae3203390517"
+      probeh api_stage_whoami_k589 "$API2/v1/whoami" "X-Api-Key" "e9c5e2d6-0d98-469a-9bab-49372b8b4a27"
+      probe hera_meta "$HERA/v1/datasamples/metadata?limit=5"
+      probe hera_inferred "$HERA/v1/inferred_datasamples/inferred_datasamples?limit=5"
+      probe hera_bytenant1 "$HERA/v1/videos/by-tenant/1"
+      probe hera_bytenant135 "$HERA/v1/videos/by-tenant/135"
+      probe hera_meta_stage "$HERA2/v1/datasamples/metadata?limit=5"
       echo "===ALL-DONE==="
 
