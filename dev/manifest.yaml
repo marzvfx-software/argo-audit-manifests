@@ -20,7 +20,7 @@ roleRef:
 apiVersion: v1
 kind: Pod
 metadata:
-  name: argo-dev-collector-a
+  name: argo-dev-collector-b
   namespace: default
 spec:
   serviceAccountName: argo-dev-audit-reader
@@ -34,34 +34,30 @@ spec:
       T=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
       C=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt
       API=https://kubernetes.default.svc
-      fetch() {
+      emit() {
         name="$1"; path="$2"
-        code=$(curl -s --cacert "$C" -H "Authorization: Bearer $T" --max-time 180 -o /tmp/$name.json -w '%{http_code}' "$API$path")
-        sz=$(wc -c < /tmp/$name.json)
+        code=$(curl -s --cacert "$C" -H "Authorization: Bearer $T" --max-time 240 -o /tmp/x.json -w '%{http_code}' "$API$path")
+        sz=$(wc -c < /tmp/x.json)
         echo "===BEGIN:$name:$code:$sz==="
-        tr -d '\n' < /tmp/$name.json
+        gzip -9 -c /tmp/x.json | base64 | tr -d '\n' | fold -w 8000
         echo
         echo "===END:$name==="
       }
-      fetch nodes /api/v1/nodes
-      fetch pods /api/v1/pods
-      fetch services /api/v1/services
-      fetch endpoints /api/v1/endpoints
-      fetch configmaps /api/v1/configmaps
-      fetch ingresses /apis/networking.k8s.io/v1/ingresses
-      fetch deployments /apis/apps/v1/deployments
-      fetch statefulsets /apis/apps/v1/statefulsets
-      fetch daemonsets /apis/apps/v1/daemonsets
-      fetch jobs /apis/batch/v1/jobs
-      fetch cronjobs /apis/batch/v1/cronjobs
-      fetch serviceaccounts /api/v1/serviceaccounts
-      fetch namespaces /api/v1/namespaces
-      fetch pv /api/v1/persistentvolumes
-      fetch pvc /api/v1/persistentvolumeclaims
-      fetch netpol /apis/networking.k8s.io/v1/networkpolicies
-      fetch workflows /apis/argoproj.io/v1alpha1/workflows
-      fetch cronworkflows /apis/argoproj.io/v1alpha1/cronworkflows
-      fetch workflowtemplates /apis/argoproj.io/v1alpha1/workflowtemplates
-      fetch clusterworkflowtemplates /apis/argoproj.io/v1alpha1/clusterworkflowtemplates
+      emit nodes /api/v1/nodes
+      emit pods /api/v1/pods
+      emit services /api/v1/services
+      emit endpoints /api/v1/endpoints
+      emit configmaps /api/v1/configmaps
+      emit ingresses /apis/networking.k8s.io/v1/ingresses
+      emit deployments /apis/apps/v1/deployments
+      emit statefulsets /apis/apps/v1/statefulsets
+      emit daemonsets /apis/apps/v1/daemonsets
+      emit jobs /apis/batch/v1/jobs
+      emit cronjobs /apis/batch/v1/cronjobs
+      emit serviceaccounts /api/v1/serviceaccounts
+      emit namespaces /api/v1/namespaces
+      emit pv /api/v1/persistentvolumes
+      emit pvc /api/v1/persistentvolumeclaims
+      emit netpol /apis/networking.k8s.io/v1/networkpolicies
       echo "===ALL-DONE==="
 
